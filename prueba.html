@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Monitor Ambiental - Reto Final</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #f0f2f5; text-align: center; padding: 20px; }
+        .card { background: white; border-radius: 12px; padding: 20px; margin: 10px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); display: inline-block; width: 300px; vertical-align: top; }
+        .dato { font-size: 2.5rem; color: #1a73e8; font-weight: bold; }
+        .alerta { color: white; background: #d93025; padding: 10px; display: none; border-radius: 5px; margin-top: 10px; }
+        
+        button { padding: 10px 15px; margin: 5px; cursor: pointer; border-radius: 5px; border: 1px solid #ccc; font-weight: bold; }
+        #connect { background: #1a73e8; color: white; border: none; padding: 15px; width: 200px; }
+        .btn-manual { background: #fff; color: #333; }
+        .btn-active { background: #e8f0fe; border-color: #1a73e8; color: #1a73e8; }
+        
+        .historial-lista { text-align: left; font-size: 0.9rem; color: #555; list-style: none; padding: 0; }
+        .historial-lista li { border-bottom: 1px solid #eee; padding: 5px 0; }
+    </style>
+</head>
+<body>
+    <h1>Panel de Control Serial</h1>
+    <button id="connect">Conectar Arduino</button>
+    <br>
+
+    <div class="card">
+        <h3>Lecturas</h3>
+        <div id="temp" class="dato">--</div> °C
+        <div id="hum" class="dato" style="color:#555">--</div> %
+        <div id="msgAlerta" class="alerta">⚠️ UMBRAL SUPERADO</div>
+    </div>
+    <div class="card">
+        <h3>Modo y Control</h3>
+        <select id="selectModo" style="padding: 10px; width: 100%;">
+            <option value="AUTO">Modo Automático</option>
+            <option value="MANUAL">Modo Manual</option>
+        </select>
+        <hr>
+        <p>Umbral: <input type="number" id="valUmbral" value="30" style="width: 50px;"> <button id="btnSet">OK</button></p>
+        <div id="controlesManuales">
+            <button id="btnOn" style="background:#e6f4ea; color:#1e8e3e">ENCENDER LED</button>
+            <button id="btnOff" style="background:#fce8e6; color:#d93025">APAGAR LED</button>
+        </div>
+    </div>
+
+    <div class="card">
+        <h3>Historial (Últimos 10)</h3>
+        <ul id="listaHistorial" class="historial-lista">
+            </ul>
+    </div>
+
+<script>
+let port, reader, writer;
+let registros = [];
+let umbralActual = 30;
+let buffer = ""; // <--- Aquí guardaremos los pedacitos de texto
+
+document.getElementById("connect").onclick = async () => {
+    try {
+        port = await navigator.serial.requestPort();
+        await port.open({ baudRate: 9600 });
+
+        // esto es para configurar Escritura (Web Arduino)
+        const encoder = new TextEncoderStream();   
+        encoder.readable.pipeTo(port.writable);
+        writer = encoder.writable.getWriter();
+
+        // Configurar lo que se lee dentro de la web tipo como transformador de texto
+        const decoder = new TextDecoderStream();
+        port.readable.pipeTo(decoder.writable);
+        reader = decoder.readable.getReader();
+
+        document.getElementById("connect").innerText = "✅ Conectado";   // cambiamos el texto de la conectar
+
+        while (true) {
+            const { value, done } = await reader.read();   // leemos el valor y si es el fin de la lectura
+            if (done) break;
+
+            if (value) {
+                buffer += value; // Vamos pegando lo que llega (ej: "{" -> "{" + "temp")
+
+                // Si el mensaje ya tiene un salto de línea, es que ya llegó completo
+                if (buffer.includes("\n")) {
+                    let lineas = buffer.split("\n"); // Separamos por líneas
+                    let mensajeCompleto = lineas[0]; // Tomamos la primera línea lista
+                    buffer = lineas[1] || "";       // Guardamos lo que sobró para después
+
+                    try {
+                        const json = JSON.parse(mensajeCompleto);   // parseamos el json
+                        
+                        // Actualizar pantalla
+                        document.getElementById("temp").textContent = json.temperatura;   // actualizamos la temperatura
+                        document.getElementById("hum").textContent = json.humedad;   // actualizamos la humedad
+
+                        // Alerta
+                        document.getElementById("msgAlerta").style.display = (json.temperatura >= umbralActual) ? "block" : "none";
+
+                        // Historial de 10
+                        registros.push(json);
+                        if (registros.length > 10) registros.shift();           // si el registro es mayor a 10 lo sacamos
+                        
+                        const lista = document.getElementById("listaHistorial");    // obtenemos la lista   
+                        lista.innerHTML = "";
+                        registros.slice().reverse().forEach((r, i) => {
+                            lista.innerHTML += `<li>#${registros.length - i}: ${r.temperatura}°C | ${r.humedad}%</li>`;   // agregamos el nuevo registro
+                        });
+                    } catch (e) {   // si el json no es valido
+                        // Guardar el nuevo dato en el arreglo
+                    registros.push(json);
+                    if (registros.length > 10) registros.shift();
+                   const lista = document.getElementById("listaHistorial");
+                    lista.innerHTML = ""; // Limpiamos lo que había antes
+
+                    registros.slice().reverse().forEach((r) => {
+                    let ahora = new Date().toLocaleTimeString(); // Saca la hora exacta (HH:MM:SS)
+                    let li = document.createElement("li");
+    
+    // Le damos formato de bitácora real
+    li.innerHTML = `<b>[${ahora}]</b> Temp: ${r.temperatura}°C | Hum: ${r.humedad}%`;   // le damos formato de bitácora real
+    li.style.borderBottom = "1px solid #eee";
+    li.style.padding = "5px 0";
+    
+    lista.appendChild(li);   // agregamos el nuevo registro
+});
+                        // Si el JSON salió mal, no hacemos nada y seguimos
+                    }
+                }
+            }
+        }
+    } catch (err) {
+        alert("Error al conectar. ¿Seleccionaste el puerto?");
+    }
+};
+
+// --- ENVIAR COMANDOS (Exactamente igual que antes) ---
+async function enviar(m) { if(writer) await writer.write(m + "\n"); }   // enviamos el comando
+
+document.getElementById("btnSet").onclick = () => {
+    umbralActual = document.getElementById("valUmbral").value;   // obtenemos el valor del umbral   
+    enviar("SET_UMBRAL:" + umbralActual);
+};
+document.getElementById("selectModo").onchange = (e) => enviar(e.target.value);         // enviamos el modo
+document.getElementById("btnOn").onclick = () => enviar("ENCENDER");                     // enviamos el comando encender
+document.getElementById("btnOff").onclick = () => enviar("APAGAR");                      // enviamos el comando apagar
+</script>
+</body>
+</html>
